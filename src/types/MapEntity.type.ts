@@ -10,6 +10,10 @@ export interface EntityShapeBase {
 
 export interface EntityBoxShape extends EntityShapeBase {
   type: 'box';
+  /** 테두리와 다른 채움색을 쓸 때 지정한다. */
+  fillColor?: string;
+  facets?: boolean;
+  decal?: { source: string; width: number };
   width: number;
   height: number;
   rotation: number;
@@ -24,6 +28,8 @@ export interface EntityPolylineShape extends EntityShapeBase {
   type: 'polyline';
   rotation: number;
   points: [number, number][];
+  /** 점을 잇는 방향의 오른쪽 면에서만 구슬을 막는다. */
+  oneSided?: boolean;
 }
 
 export type EntityShape = EntityBoxShape | EntityCircleShape | EntityPolylineShape;
@@ -33,6 +39,8 @@ export type EntityPhysicalProps = {
   restitution: number;
   angularVelocity: number;
   life?: number;
+  /** 첫 접촉 때 범위 안의 구슬을 밀어내고 사라지는 범퍼. */
+  burst?: { radius: number; impulse: number };
 };
 
 export interface MapEntity {

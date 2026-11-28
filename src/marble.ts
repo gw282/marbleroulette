@@ -3,7 +3,6 @@ import type { IPhysics } from './IPhysics';
 import options from './options';
 import type { ColorTheme } from './types/ColorTheme';
 import type { VectorLike } from './types/VectorLike';
-import { transformGuard } from './utils/transformGuard';
 import { rad } from './utils/utils';
 import { Vector } from './utils/Vector';
 
@@ -53,7 +52,7 @@ export class Marble {
     return this.position.angle;
   }
 
-  constructor(physics: IPhysics, order: number, max: number, name?: string, weight: number = 1) {
+  constructor(physics: IPhysics, order: number, max: number, name?: string, weight = 1, spawn?: VectorLike) {
     this.name = name || `M${order}`;
     this.weight = weight;
     this.physics = physics;
@@ -69,7 +68,7 @@ export class Marble {
     this.color = `hsl(${this.hue} 100% 70%)`;
     this.id = order;
 
-    physics.createMarble(order, 10.25 + (order % 10) * 0.6, maxLine - line + lineDelta);
+    physics.createMarble(order, spawn?.x ?? 10.25 + (order % 10) * 0.6, spawn?.y ?? maxLine - line + lineDelta);
   }
 
   /**
@@ -123,7 +122,8 @@ export class Marble {
     isMinimap: boolean = false,
     skin: CanvasImageSource | undefined,
     viewPort: { x: number; y: number; w: number; h: number; zoom: number },
-    theme: ColorTheme
+    theme: ColorTheme,
+    labelSize = 16
   ) {
     this.theme = theme;
     const viewPortHw = viewPort.w / viewPort.zoom / 2;
@@ -146,7 +146,7 @@ export class Marble {
     if (isMinimap) {
       this._renderMinimap(ctx);
     } else {
-      this._renderNormal(ctx, zoom, outline, skin);
+      this._renderNormal(ctx, zoom, outline, skin, labelSize);
     }
     ctx.setTransform(transform);
   }
@@ -162,7 +162,13 @@ export class Marble {
     ctx.fill();
   }
 
-  private _renderNormal(ctx: CanvasRenderingContext2D, zoom: number, outline: boolean, skin?: CanvasImageSource) {
+  private _renderNormal(
+    ctx: CanvasRenderingContext2D,
+    zoom: number,
+    outline: boolean,
+    skin: CanvasImageSource | undefined,
+    labelSize: number
+  ) {
     const hs = this.size / 2;
 
     ctx.fillStyle = `hsl(${this.hue} 100% ${this.theme.marbleLightness + 25 * Math.min(1, this.impact / 500)}%`;
@@ -170,18 +176,22 @@ export class Marble {
     // ctx.shadowColor = this.color;
     // ctx.shadowBlur = zoom / 2;
     if (skin) {
-      transformGuard(ctx, () => {
-        ctx.translate(this.x, this.y);
-        ctx.rotate(this.angle);
-        ctx.drawImage(skin, -hs, -hs, hs * 2, hs * 2);
-      });
+      ctx.save();
+      ctx.translate(this.x, this.y);
+      ctx.beginPath();
+      ctx.arc(0, 0, hs, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillRect(-hs, -hs, hs * 2, hs * 2);
+      ctx.rotate(this.angle);
+      ctx.drawImage(skin, -hs, -hs, hs * 2, hs * 2);
+      ctx.restore();
     } else {
       this._drawMarbleBody(ctx, false);
     }
 
     ctx.shadowColor = '';
     ctx.shadowBlur = 0;
-    this._drawName(ctx, zoom);
+    this._drawName(ctx, zoom, labelSize);
 
     if (outline) {
       this._drawOutline(ctx, 2 / zoom);
@@ -192,18 +202,23 @@ export class Marble {
     }
   }
 
-  private _drawName(ctx: CanvasRenderingContext2D, zoom: number) {
-    transformGuard(ctx, () => {
-      ctx.font = `12pt sans-serif`;
-      ctx.strokeStyle = 'black';
-      ctx.lineWidth = 2;
-      ctx.fillStyle = this.color;
-      ctx.shadowBlur = 0;
-      ctx.translate(this.x, this.y + 0.25);
-      ctx.scale(1 / zoom, 1 / zoom);
-      ctx.strokeText(this.name, 0, 0);
-      ctx.fillText(this.name, 0, 0);
-    });
+  private _drawName(ctx: CanvasRenderingContext2D, zoom: number, labelSize: number) {
+    const above = labelSize < 16 && this.id % 2 === 0;
+    const offset = (above ? -1 : 1) * (this.size * zoom / 2 + 2);
+    ctx.save();
+    ctx.font = `700 ${labelSize}px "Malgun Gothic", sans-serif`;
+    ctx.strokeStyle = '#090a0c';
+    ctx.lineWidth = 2.5;
+    ctx.lineJoin = 'round';
+    ctx.fillStyle = '#fff3dd';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = above ? 'bottom' : 'top';
+    ctx.shadowBlur = 0;
+    ctx.translate(this.x, this.y);
+    ctx.scale(1 / zoom, 1 / zoom);
+    ctx.strokeText(this.name, 0, offset);
+    ctx.fillText(this.name, 0, offset);
+    ctx.restore();
   }
 
   private _drawOutline(ctx: CanvasRenderingContext2D, lineWidth: number) {

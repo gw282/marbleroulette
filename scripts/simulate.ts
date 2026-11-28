@@ -64,7 +64,7 @@ async function simulate({ mapIdx, n, timeScale, stuckLenSq, seed }: Options): Pr
   const stage = stages[mapIdx];
   const p = new NodePhysics();
   await p.init();
-  p.createStage(stage);
+  p.createStage(stage, stage.timedGate, stage.movingObstacles);
 
   // Marble 생성자와 같은 배치
   const maxLine = Math.ceil(n / 10);

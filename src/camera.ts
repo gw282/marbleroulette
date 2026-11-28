@@ -25,8 +25,11 @@ const ZONE_BLEND_FRAMES = 60;
 const SWITCH_DELAY_FRAMES = 20;
 /** 담을 구슬이 바뀔 때 화면이 넘어가는 데 걸리는 프레임 수 */
 const SWITCH_BLEND_FRAMES = 36;
+const CROWD_SWITCH_DELAY_MS = 650;
+const CROWD_FOLLOW_DEAD_ZONE = 1.6;
 
 type MarblePair = { target: Marble; rival: Marble | undefined };
+type CrowdWindow = { first: number; last: number; centerY: number };
 
 export class Camera {
   private _position: VectorLike = { x: 0, y: 0 };
@@ -49,6 +52,8 @@ export class Camera {
   private _switchProgress = 1;
   /** 화면의 주인공이 경쟁 구슬인 정도 (0 ~ 1) */
   private _focusWeight = 0;
+  private _crowdY: number | undefined;
+  private _crowdCandidate: { y: number; since: number } | undefined;
 
   get zoom() {
     return this._zoom;
@@ -90,6 +95,7 @@ export class Camera {
   }
 
   startFollowingMarbles() {
+    this._locked = false;
     this._shouldFollowMarbles = true;
   }
 
@@ -102,6 +108,7 @@ export class Camera {
     this._targetPosition = { x, y };
     this._zoom = z;
     this._targetZoom = z;
+    this._locked = false;
     this._shouldFollowMarbles = false;
     this._zoneWeight = 0;
     this._zone = null;
@@ -111,6 +118,8 @@ export class Camera {
     this._pendingFrames = 0;
     this._switchFrom = null;
     this._switchProgress = 1;
+    this._crowdY = undefined;
+    this._crowdCandidate = undefined;
   }
 
   update({
@@ -138,10 +147,12 @@ export class Camera {
 
     // interpolate position
     this._position.x = this._interpolation(this.x, this._targetPosition.x);
-    this._position.y = this._interpolation(this.y, this._targetPosition.y);
+    this._position.y = this._interpolation(this.y, this._targetPosition.y, stage.cameraFollowCrowd ? 15 : 10);
 
     // interpolate zoom
-    this._zoom = this._interpolation(this._zoom, this._targetZoom);
+    this._zoom = stage.cameraFollowCrowd
+      ? this._interpolation(this._zoom, this._targetZoom, 24, 0.002)
+      : this._interpolation(this._zoom, this._targetZoom);
   }
 
   private _calcTargetPositionAndZoom(
@@ -157,6 +168,10 @@ export class Camera {
     }
 
     if (marbles.length > 0) {
+      if (stage.cameraFollowCrowd && marbles.length > 2) {
+        this._frameCrowd(marbles, stage, viewSize);
+        return;
+      }
       const index = marbles[targetIndex] ? targetIndex : 0;
       // 커트라인을 두고 다투는 구슬(바로 뒤, 없으면 바로 앞) 을 같이 화면에 담는다
       const current: MarblePair = { target: marbles[index], rival: marbles[index + 1] ?? marbles[index - 1] };
@@ -220,9 +235,67 @@ export class Camera {
 
       this.setPosition(position);
       this.zoom = zoom;
-    } else {
+    } else if (!stage.cameraFollowCrowd) {
       this.zoom = 1;
     }
+  }
+
+  private _frameCrowd(marbles: Marble[], stage: StageDef, viewSize: VectorLike) {
+    const positions = marbles.map((marble) => marble.position).sort((a, b) => a.y - b.y);
+    // 무리 크기와 상관없이 코스 폭과 관람 여백에 맞춘 배율을 유지한다.
+    const zoom = Math.min(1, viewSize.x / 29, viewSize.y / 27);
+    const span = Math.min(21, (viewSize.y / zoom) * 0.68);
+    const focusY = this._crowdY ?? this._targetPosition.y;
+    const count = (window: CrowdWindow) => window.last - window.first + 1;
+    const nearer = (a: CrowdWindow, b: CrowdWindow) =>
+      Math.abs(a.centerY - focusY) < Math.abs(b.centerY - focusY);
+    let best: CrowdWindow = { first: 0, last: 0, centerY: positions[0].y };
+    let nearby: CrowdWindow | undefined;
+
+    for (let first = 0, last = 0; last < positions.length; last++) {
+      while (positions[last].y - positions[first].y > span) first++;
+      const current = { first, last, centerY: (positions[first].y + positions[last].y) / 2 };
+      if (count(current) > count(best) || (count(current) === count(best) && nearer(current, best))) best = current;
+      if (
+        Math.abs(current.centerY - focusY) <= span * 0.7 &&
+        (!nearby || count(current) > count(nearby) || (count(current) === count(nearby) && nearer(current, nearby)))
+      ) {
+        nearby = current;
+      }
+    }
+
+    // 멀리 떨어진 무리가 잠깐 더 커져도 바로 화면을 옮기지 않는다.
+    if (nearby && Math.abs(best.centerY - focusY) > span * 0.7) {
+      const now = performance.now();
+      const candidate = this._crowdCandidate;
+      const since = candidate && Math.abs(candidate.y - best.centerY) <= span / 2 ? candidate.since : now;
+      this._crowdCandidate = { y: best.centerY, since };
+      if (now - since < CROWD_SWITCH_DELAY_MS) best = nearby;
+      else this._crowdCandidate = undefined;
+    } else {
+      this._crowdCandidate = undefined;
+    }
+
+    let x = this._targetPosition.x;
+    const start = stage.singleRowStart;
+    if (start) {
+      x = (start.left + start.right) / 2;
+    } else {
+      let left = positions[best.first].x;
+      let right = left;
+      for (let i = best.first + 1; i <= best.last; i++) {
+        left = Math.min(left, positions[i].x);
+        right = Math.max(right, positions[i].x);
+      }
+      x = (left + right) / 2;
+    }
+    const previousY = this._targetPosition.y;
+    const y = this._crowdY === undefined
+      ? best.centerY
+      : Math.min(best.centerY + CROWD_FOLLOW_DEAD_ZONE, Math.max(best.centerY - CROWD_FOLLOW_DEAD_ZONE, previousY));
+    this._crowdY = best.centerY;
+    this.setPosition({ x, y });
+    this.zoom = zoom;
   }
 
   /**
@@ -292,9 +365,9 @@ export class Camera {
     return { position, zoom };
   }
 
-  private _interpolation(current: number, target: number, delta: number = 10) {
+  private _interpolation(current: number, target: number, delta = 10, threshold = 1 / initialZoom) {
     const d = target - current;
-    if (Math.abs(d) < 1 / initialZoom) {
+    if (Math.abs(d) < threshold) {
       return target;
     }
 

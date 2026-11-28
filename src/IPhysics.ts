@@ -8,7 +8,12 @@ export interface IPhysics {
 
   clearMarbles(): void;
 
-  createStage(stage: StageDef): void;
+  createStage(
+    stage: StageDef,
+    timedGate?: StageDef['timedGate'],
+    movingObstacles?: StageDef['movingObstacles'],
+    singleRowStart?: boolean
+  ): void;
 
   createMarble(id: number, x: number, y: number): void;
 
@@ -20,9 +25,13 @@ export interface IPhysics {
 
   getEntities(): MapEntityState[];
 
+  getGateCountdown?(): number | null;
+
+  takeBursts?(): { x: number; y: number; radius: number }[];
+
   impact(id: number): void;
 
   start(): void;
 
-  step(deltaSeconds: number): void;
+  step(deltaSeconds: number, nowSeconds?: number): void;
 }

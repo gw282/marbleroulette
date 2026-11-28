@@ -14,9 +14,9 @@ export class ParticleManager {
     this._particles.forEach((particle) => particle.render(ctx));
   }
 
-  shot(x: number, y: number) {
-    for (let i = 0; i < 200; i++) {
-      this._particles.push(new Particle(x, y));
+  firework(x: number, y: number, palette: 'colorful' | 'gold' = 'colorful', count = 14, scale = 1) {
+    for (let i = 0; i < count; i++) {
+      this._particles.push(new Particle(x, y, palette, scale));
     }
   }
 }

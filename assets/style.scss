@@ -29,9 +29,48 @@ canvas {
   user-select: none;
 }
 
+.result-actions {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 999;
+  display: flex;
+  gap: 8px;
+}
+
+#btnResultDone, #saveRecording {
+  padding: 0.65rem 1.1rem;
+  border: 1px solid #a0804d;
+  border-radius: 10px;
+  background: #181511;
+  color: #fff3d5;
+  font: 700 1rem "Malgun Gothic", sans-serif;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+#btnResultDone:focus-visible, #saveRecording:focus-visible {
+  outline: 2px solid #ffe6a7;
+  outline-offset: 3px;
+}
+
+#recordingStatus {
+  position: fixed;
+  left: 1rem;
+  bottom: 1rem;
+  z-index: 999;
+  padding: .45rem .7rem;
+  color: #fef0ea;
+  background: #291d1b;
+  border: 1px solid #914b46;
+  border-radius: 8px;
+  font: 700 .8rem "Malgun Gothic", sans-serif;
+  &::before { content: '●'; margin-right: .42rem; color: #ff7770; }
+}
+
 div.copyright {
   position: fixed;
-  bottom: 0;
+  bottom: 18px;
   left: 50%;
   transform: translateX(-50%);
   color: var(--copyright-color);
@@ -43,6 +82,17 @@ div.copyright {
 
 div.copyright a {
   color: var(--copyright-color);
+}
+
+.custom-credit {
+  position: fixed;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--copyright-color);
+  font-size: 11px;
+  opacity: 0.82;
+  z-index: 999;
 }
 
 .icon {
@@ -63,14 +113,6 @@ div.copyright a {
     mask-image: url('images/shuffle.svg');
   }
 
-  &.megaphone {
-    mask-image: url('images/megaphone.svg');
-  }
-
-  &.shop {
-    mask-image: url('images/shop.svg');
-  }
-
   &.record {
     mask-image: url('images/record.svg');
   }
@@ -83,27 +125,31 @@ div.copyright a {
     mask-image: url('images/trophy.svg');
   }
 
-  &.bomb {
-    mask-image: url('images/bomb.svg');
-  }
-
-  &.display {
-    mask-image: url('images/display.svg');
-  }
 }
 
 
 #settings {
   position: fixed;
   bottom: 1rem;
-  left: 1rem;
-  background: #666;
-  border-radius: 10px;
-  padding: 10px;
+  right: 1rem;
+  background: linear-gradient(155deg, #211e19, #121314 35%);
+  border: 1px solid #695942;
+  border-radius: 18px;
+  padding: 22px;
+  color: #f8f4eb;
+  font-family: "Malgun Gothic", system-ui, sans-serif;
+  box-shadow: 0 15px 48px #020711b3;
   z-index: 999;
-  min-width: 50%;
+  box-sizing: border-box;
+  width: min(600px, calc(100% - 2rem));
+  max-width: calc(100% - 2rem);
+  max-height: calc(100dvh - 2.5rem);
+  overflow: auto;
 
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "title" "entry" "actions";
+  gap: 16px;
   visibility: visible;
   opacity: 1;
   transition: visibility 0s, opacity 1s linear;
@@ -113,29 +159,91 @@ div.copyright a {
     visibility: hidden;
   }
 
-  h3 {
-    padding: 0;
-    margin: 0;
-    font-size: 12pt;
-    color: #fefefe;
+  .setup-header {
+    grid-area: title;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #bfa47338;
+    h2 { flex: 1; margin: 0; font-size: clamp(1.05rem, 2.7vw, 1.4rem); letter-spacing: -0.05em; }
+  }
+
+  .setup-mark {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    background: #493722;
+    color: #f6d394;
+    border-radius: 9px;
+  }
+
+  .participant-status {
+    margin: .45rem 0 .2rem;
+    color: #d1c9bd;
+    font-size: .8rem;
+  }
+  .participant-status:empty { display: none; }
+
+  .winner-control, .winner-input {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .winner-control {
+    font-size: 0.83rem;
+    color: #f3edde;
+    white-space: nowrap;
+  }
+
+  .winner-input input {
+    box-sizing: border-box;
+    width: 2.8rem;
+    background: #131517;
+    color: #fff7e7;
+    border: 1px solid #665740;
+    border-radius: 8px;
+    padding: 5px 6px;
+    font: inherit;
+    text-align: center;
+    &[aria-invalid="true"] { border-color: #f29b98; }
+  }
+
+  #btnStart { background: #f0cf90; border-color: #f0cf90; color: #211b13; font-weight: 800; white-space: nowrap; }
+  #btnFullscreen { white-space: nowrap; font-size: .8rem; }
+  #btnFullscreen[hidden] { display: none; }
+
+  #btnStart:disabled {
+    opacity: .5;
+    cursor: default;
   }
 
   textarea {
     width: 100%;
-    // 오른쪽 칼럼이 패널 높이를 결정하면 '여러명'을 열 때 범위 행(div.row, 35px)만큼
-    // 패널이 세로로 튄다. 왼쪽이 항상 더 크도록 그만큼 미리 확보해 높이를 고정한다
-    min-height: calc(5rem + 35px);
-    border: none;
-    background: #999;
-    font-size: 14pt;
+    box-sizing: border-box;
+    min-height: 7.2rem;
+    border: 1px solid #605340;
+    border-radius: 10px;
+    background: #0d1013;
+    color: #f8f4eb;
+    padding: 11px;
+    font: inherit;
+    font-size: 0.9rem;
+    resize: vertical;
+    &::placeholder { color: #aa9f8c; }
   }
 
+  :is(input, textarea, select, button, a):focus-visible { outline: 2px solid #f5d99d; outline-offset: 2px; }
+
   button, .btn {
-    color: #fefefe;
-    background: #222;
-    border: none;
-    border-radius: 5px;
-    padding: 5px 10px;
+    color: #f8f1e3;
+    background: #272421;
+    border: 1px solid #685b49;
+    border-radius: 8px;
+    padding: 7px 11px;
     position: relative;
     display: inline-block;
 
@@ -150,318 +258,80 @@ div.copyright a {
     }
   }
 
-  // <a class="btn">가 <button>과 같은 크기/모양으로 보이도록
-  a.btn {
-    text-decoration: none;
-    font-size: 10pt;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-
   div.left {
-    flex-grow: 1;
-    flex-shrink: 1;
-    order: 1;
-
-    .actions {
-      display: flex;
-      align-items: center;
-      justify-content: stretch;
-      gap: 2px;
-
-      div.sep {
-        flex-grow: 1;
-      }
-    }
+    grid-area: entry;
+    min-width: 0;
+    .name-label { display: block; margin-bottom: 8px; font-size: .88rem; font-weight: 700; }
   }
 
-  .btn-toggle-settings {
-    display: none;
+  .actions {
+    grid-area: actions;
+    display: grid;
+    grid-template-columns: 1.1fr 1.25fr .8fr 1fr;
+    gap: 10px;
+
+    > * { min-height: 42px; box-sizing: border-box; }
+    > button { display: flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; }
   }
 
-  div.right {
-    order: 2;
-    flex-grow: 0;
-    flex-shrink: 0;
-
-    div.row {
-      display: flex;
-      align-items: center;
-      height: 35px;
-
-      label {
-        width: 150px;
-        flex-grow: 0;
-        flex-shrink: 0;
-        padding-left: 1rem;
-        color: white;
-      }
-
-      .toggle-item {
-        width: 50%;
-        display: flex;
-        align-items: center;
-      }
-
-      // div.right div.row 와 같은 자리에 두어야 display:flex 를 이긴다
-      &.row-range {
-        display: none;
-
-        label {
-          display: none;
-        }
-
-        &.active {
-          display: flex;
-          padding-left: 150px;
-        }
-
-        .range-sep {
-          flex: 0 0 24px;
-          background: transparent;
-          color: white;
-        }
-      }
-    }
-  }
-
-  select {
-    height: 25px;
-    width: 100%;
-    border-radius: 5px;
-    background: #999;
-  }
-
-  // 맵 선택 + 받은 맵 삭제 + 맵 공유마당 바로가기
-  .map-picker {
+  .recording-control, .winner-control {
     display: flex;
     align-items: center;
-    gap: 4px;
-    flex: 1 1 0;
-    min-width: 0;
-
-    select {
-      flex: 1 1 0;
-      min-width: 0;
-    }
-  }
-
-  .btn-map-action {
-    flex: 0 0 25px;
-    height: 25px;
-    padding: 0;
-    border: none;
-    border-radius: 5px;
-    background: #999;
-    color: #222;
-    font-size: 13px;
-    line-height: 25px;
-    text-align: center;
-    text-decoration: none;
-    cursor: pointer;
-
-    &[hidden] {
-      display: none;
-    }
-
-    &:hover {
-      background: #bbb;
-    }
-
-    // 받은 맵에 업데이트가 있다
-    &.has-update {
-      position: relative;
-
-      &::after {
-        content: '';
-        position: absolute;
-        top: -3px;
-        right: -3px;
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        background: #ff5a4f;
-        border: 2px solid #666;
-      }
-    }
+    justify-content: space-between;
+    gap: 6px;
+    padding: 0 10px;
+    color: #f3edde;
+    font-size: .81rem;
+    font-weight: 700;
+    label { cursor: pointer; }
   }
 
   input[type=checkbox] {
-    width: 50px;
-    display: inline-block;
-    padding-right: 63px;
-    height: 25px;
+    appearance: none;
+    width: 42px;
+    height: 23px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid #665b4c;
+    border-radius: 20px;
+    background: #2a2723;
     position: relative;
-    vertical-align: middle;
-
-    &:before {
-      position: absolute;
-      content: '';
-      display: inline-block;
-      width: 50px;
-      height: 25px;
-      border-radius: 25px;
-      background: #999;
-      top: 0;
-      left: 0;
-    }
+    cursor: pointer;
 
     &:after {
       position: absolute;
-      top: 0;
-      left: 0;
+      top: 3px;
+      left: 3px;
       content: '';
-      border-radius: 25px;
-      width: 25px;
-      height: 25px;
-      background: #ccc;
+      border-radius: 50%;
+      width: 15px;
+      height: 15px;
+      background: #c5baaa;
       transition: transform .2s;
     }
 
+    &:checked { background: #745730; border-color: #c09a62; }
     &:checked:after {
-      transform: translateX(100%);
-      background: white;
+      transform: translateX(18px);
+      background: #ffe2aa;
     }
-
-    &:checked:before {
-      content: '';
-      background: #00baff;
-    }
+    &:disabled { opacity: .5; cursor: default; }
   }
 
-  .btn-group {
-    display: flex;
-    justify-content: stretch;
-    // number input의 기본 폭(~169px)이 intrinsic 폭에 들어가 오른쪽 칼럼을 넓히지 않도록
-    // width를 0으로 누르고, 대신 그룹이 행의 남는 폭을 채우게 한다
-    flex: 1 1 0;
-    min-width: 0;
-
-    & > * {
-      box-sizing: border-box;
-      flex: 1 1 0;
-      min-width: 0;
-      overflow: hidden;
-      height: 25px;
-      border-radius: 0;
-      background: #999;
-      border: none;
-      padding: 0;
-      color: #fefefe;
-
-      display: flex;
-      align-items: center;
-      justify-content: center;
-
-      &:first-child {
-        border-radius: 10px 0 0 10px;
-      }
-
-      &:last-child {
-        border-radius: 0 10px 10px 0;
-      }
-
-      &.active:before {
-        content: '';
-        width: 15px;
-        height: 15px;
-        display: inline-block;
-        vertical-align: middle;
-        mask-image: url('images/check.svg');
-        mask-repeat: no-repeat;
-        background: white;
-      }
-
-      &.active {
-        background: #333;
-      }
-    }
-
-    input[type=number] {
-      box-sizing: border-box;
-      text-align: center;
-      width: 0;
-    }
-  }
-}
-
-#notice {
-  display: none;
-  position: fixed;
-  overflow: hidden;
-  top: 50%;
-  left: 50%;
-  width: 500px;
-  max-width: 90%;
-  transform: translate(-50%, -50%);
-  background: rgba(255, 255, 255, 0.9);
-  border-radius: 30px;
-  z-index: 1001;
-  padding: 10px 10px;
-  color: #333;
-  flex-direction: column;
-
-  h2 {
-    background-color: #58c9af;
-    margin: -10px -10px 0 -10px;
-    padding: 10px 5px 10px .5em;
-    border-bottom: 4px solid #2c8470;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: black;
-    text-transform: uppercase;
-    font-weight: bold;
-    font-size: 2em;
-  }
-
-  div.notice-body {
-    padding: 0 .5em;
-
-    h3 {
-      font-size: 1.5em;
-      margin: .83em 0;
-    }
-  }
-
-  div.notice-action {
-    display: flex;
-    justify-content: center;
-
-    button {
-      color: #fefefe;
-      background: #222;
-      border: none;
-      border-radius: 10px;
-      padding: 5px 10px;
-      position: relative;
-      overflow: hidden;
-      width: 50%;
-      height: 50px;
-      font-size: 20px;
-
-      &:active:after {
-        content: '';
-        position: absolute;
-        left: 0;
-        top: 0;
-        right: 0;
-        bottom: 0;
-        background: rgba(0, 0, 0, 0.5);
-      }
-    }
-  }
 }
 
 @media screen and (max-width: 750px) {
   #settings {
-    bottom: 60px;
-    display: block;
+    bottom: 1.25rem;
+    display: grid;
+    grid-template-columns: 1fr;
+    grid-template-areas: "title" "entry" "actions";
     min-width: 0;
     max-width: 100%;
     width: calc(100% - 2rem);
-    overflow: hidden;
+    gap: 8px;
+    padding: 12px;
+    overflow: auto;
     opacity: 1;
     visibility: visible;
     transition: visibility 0s, opacity 1s linear;
@@ -471,100 +341,18 @@ div.copyright a {
       visibility: hidden;
     }
 
-    .btn-toggle-settings {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      width: 100%;
-      margin-bottom: 6px;
-      cursor: pointer;
-      font-size: 11pt;
-
-      .toggle-arrow {
-        font-style: normal;
-      }
-    }
-
-    .collapsible-rows.collapsed {
-      display: none;
-    }
-
     textarea {
       min-height: 2.5rem;
       font-size: 11pt;
     }
 
-    div.right div.row {
-      height: auto;
-      display: block;
-      border-bottom: 1px solid #555;
-      padding: .5rem 0;
-
-      label {
-        width: 100%;
-        margin-bottom: .5rem;
-        padding-left: 0;
-        display: block;
-      }
-
-      &.row-toggles {
-        display: flex;
-        flex-wrap: wrap;
-
-        .toggle-item {
-          width: 50%;
-          display: flex;
-          flex-direction: column;
-          align-items: start;
-        }
-
-        label {
-          order: 0;
-          margin-bottom: .3rem;
-        }
-
-        input[type=checkbox] {
-          order: 1;
-        }
-      }
-
-      &.row-range.active {
-        display: flex;
-        padding-left: 0;
-      }
-
-      .icon {
-        width: 15px;
-        height: 15px;
-      }
-    }
   }
 
 
-  #notice {
-    position: fixed;
-    box-sizing: border-box;
-    top: 0;
-    left: 0;
-    width: 100%;
-    max-width: 100%;
-    height: 100%;
-    transform: none;
-    background: rgba(255, 255, 255, 0.9);
-    border-radius: 4px;
-    z-index: 1001;
-    padding: 5px 10px;
-    color: #333;
-    display: none;
-    flex-direction: column;
+}
 
-    div.notice-body {
-      flex-grow: 1;
-    }
-
-  }
-
+@media screen and (max-width: 540px) {
+  #settings .actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 div.toast {

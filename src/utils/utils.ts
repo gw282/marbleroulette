@@ -27,6 +27,19 @@ export function pad(v: number) {
   return v.toString().padStart(2, '0');
 }
 
+export function pickLastUniqueWinners<T extends { name: string }>(finishOrder: readonly T[], requested: number): T[] {
+  const winners: T[] = [];
+  const seen = new Set<string>();
+  for (let i = finishOrder.length - 1; i >= 0 && winners.length < requested; i--) {
+    const marble = finishOrder[i];
+    const name = marble.name.trim().normalize('NFC');
+    if (seen.has(name)) continue;
+    seen.add(name);
+    winners.push(marble);
+  }
+  return winners;
+}
+
 export function shuffle<T>(originalArray: T[]): T[] {
   const array = originalArray.slice();
   let currentIndex = array.length;

@@ -5,7 +5,7 @@ import type { ColorTheme } from './types/ColorTheme';
 import type { MapEntityState } from './types/MapEntity.type';
 import type { Rect } from './types/rect.type';
 import type { VectorLike } from './types/VectorLike';
-import type { UIObject } from './UIObject';
+import type { MouseEventArgs, UIObject } from './UIObject';
 import { bound } from './utils/bound.decorator';
 
 /** 미니맵 최대 배율. 맵이 길거나 넓으면 이보다 작아진다 */
@@ -23,7 +23,7 @@ export class Minimap implements UIObject {
 
   private _onViewportChangeHandler: ((pos?: VectorLike) => void) | null = null;
   private boundingBox: Rect;
-  private mousePosition: { x: number; y: number } | null = null;
+  private isPreviewing = false;
   private scale = MINIMAP_SCALE;
   /** 지금 맵의 가로 범위. 맵이 바뀔 때만 다시 계산한다 */
   private rangeStage: StageDef | null = null;
@@ -51,25 +51,29 @@ export class Minimap implements UIObject {
   }
 
   @bound
-  onMouseMove(e?: { x: number; y: number }) {
+  onMouseMove(e?: MouseEventArgs) {
     if (!e) {
-      this.mousePosition = null;
-      if (this._onViewportChangeHandler) {
-        this._onViewportChangeHandler();
-      }
+      if (!this.isPreviewing) this.releaseViewport();
       return;
     }
     if (!this.lastParams) return;
-    this.mousePosition = {
-      x: e.x,
-      y: e.y,
-    };
-    if (this._onViewportChangeHandler) {
-      this._onViewportChangeHandler({
-        x: this.mousePosition.x / this.scale + this.range.minX,
-        y: this.mousePosition.y / this.scale,
-      });
-    }
+    if (this.lastParams.stage.cameraFollowCrowd && !this.isPreviewing) return;
+    this._onViewportChangeHandler?.({ x: e.x / this.scale + this.range.minX, y: e.y / this.scale });
+  }
+
+  onMouseDown(e?: MouseEventArgs) {
+    if (!this.lastParams?.stage.cameraFollowCrowd || !e || e.button !== 0) return;
+    this.isPreviewing = true;
+    this.onMouseMove(e);
+  }
+
+  onMouseUp() {
+    if (this.isPreviewing) this.releaseViewport();
+  }
+
+  releaseViewport() {
+    this.isPreviewing = false;
+    this._onViewportChangeHandler?.();
   }
 
   /** 맵의 가로 범위. 기본 범위(0 ~ 26) 와 장애물이 있는 범위를 합친다. 공식 맵은 기본 범위 그대로다 */

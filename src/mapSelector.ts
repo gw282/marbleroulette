@@ -18,7 +18,7 @@ import {
   removeDownloadedMap,
   setSelectedMapId,
 } from './communityMaps';
-import { stages } from './data/maps';
+import { defaultStageIndex, stages } from './data/maps';
 import { translate } from './localization';
 import { createMapBrowser } from './mapBrowser';
 import type { Roulette } from './roulette';
@@ -35,7 +35,7 @@ export interface MapSelectorOptions {
   mapBrowser?: boolean;
 }
 
-const DEFAULT_MAP_ID = 'builtin:0';
+const DEFAULT_MAP_ID = `builtin:${defaultStageIndex}`;
 
 const INSTALL_MESSAGES: Record<InstallResult['result'], string> = {
   installed: 'Map installed',
@@ -202,23 +202,29 @@ export function initMapSelector({ roulette, apiBase, onMapChange, toast, mapBrow
     }
   }
 
-  // 처음 그리기: 기억해 둔 맵이 있으면 그 맵으로
+  // 링크에서 지정한 맵, 기억해 둔 맵, 기본 맵 순으로 선택한다.
   render();
+  const params = new URLSearchParams(location.search);
+  const linkedMap = params.get('map');
   const saved = getSelectedMapId();
-  if (saved && saved !== DEFAULT_MAP_ID && hasOption(saved) && apply(saved)) {
-    // apply 가 선택까지 맞췄다
+  const initialMap = [linkedMap, saved].find((id) => id !== null && hasOption(id)) ?? DEFAULT_MAP_ID;
+  if (initialMap === roulette.getCurrentMap()?.id) {
+    syncControls(initialMap);
+    if (initialMap === linkedMap) setSelectedMapId(initialMap);
   } else {
-    syncControls(roulette.getCurrentMap()?.id ?? DEFAULT_MAP_ID);
+    apply(initialMap);
   }
 
   // 맵 공유마당의 "마블룰렛에 설치"
-  const params = new URLSearchParams(location.search);
   const installId = params.get('installMap');
-  if (installId !== null) {
-    // 새로고침할 때마다 다시 설치하지 않도록 주소에서 뺀다
+  if (linkedMap !== null || installId !== null) {
+    // 새로고침 후에는 맵 링크나 설치 요청을 다시 적용하지 않는다.
+    params.delete('map');
     params.delete('installMap');
     const query = params.toString();
     history.replaceState(null, '', `${location.pathname}${query ? `?${query}` : ''}${location.hash}`);
+  }
+  if (installId !== null) {
     if (COMMUNITY_MAP_ID.test(installId)) {
       void installMap(installId);
     } else {

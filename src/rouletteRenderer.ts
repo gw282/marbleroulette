@@ -8,7 +8,7 @@ import {
 } from './adRenderer';
 import type { Camera } from './camera';
 import { canvasHeight, canvasWidth, initialZoom, Themes, winnerAreaHeight } from './data/constants';
-import type { StageDef } from './data/maps';
+import { type CourseMascotArt, type StageDef, stages } from './data/maps';
 import type { GameObject } from './gameObject';
 import { KeywordService } from './keywordService';
 import type { Marble } from './marble';
@@ -20,6 +20,7 @@ import type { ColorTheme } from './types/ColorTheme';
 import type { MapEntityState } from './types/MapEntity.type';
 import type { VectorLike } from './types/VectorLike';
 import type { UIObject } from './UIObject';
+import { pickLastUniqueWinners, shuffle } from './utils/utils';
 
 export type RenderParameters = {
   camera: Camera;
@@ -30,6 +31,15 @@ export type RenderParameters = {
   particleManager: ParticleManager;
   effects: GameObject[];
   winnerRange: WinnerRange;
+  rankFromLast: boolean;
+  hasMultipleEntries: boolean;
+  resultMarbleRanks?: ReadonlyMap<Marble, number>;
+  cutoffAnnouncement?: { rank: number; marble: Marble };
+  isRunning: boolean;
+  finalRoster?: Marble[];
+  gateCountdown: number | null;
+  revealFinalists?: Marble[];
+  winnerRevealSeconds: number | null;
   /** 진행 중에는 null, 당첨자가 모두 확정되면 당첨자 배열 */
   result: Marble[] | null;
   size: VectorLike;
@@ -54,7 +64,7 @@ const RESULT_PANEL_MAX_WIDTH_RATIO = 0.9;
 const RESULT_PANEL_MAX_HEIGHT_RATIO = 0.8;
 const RESULT_COLUMN_MAX_WIDTH = 280;
 const PROGRESS_MAX_WIDTH_RATIO = 0.3;
-const PROGRESS_ACCENT = 'rgba(255, 215, 0, 0.8)';
+const PROGRESS_ACCENT = '#52667c80';
 
 export type AdHit = { type: 'close' } | { type: 'link'; url: string };
 
@@ -87,7 +97,8 @@ export class RouletteRenderer {
   /** 광고 오버레이 shadowBlur 배율. default 에서 보이던 번짐 크기에 맞춘다 */
   private _adBlurScale = 1;
 
-  protected _images: { [key: string]: HTMLImageElement } = {};
+  protected _images: { [key: string]: HTMLImageElement } = Object.create(null);
+  private localMarbleImages = new Map<string, HTMLCanvasElement>();
   protected _theme: ColorTheme = Themes.dark;
   private _ad: RoundAd | null = null;
   private _adImageCache: Map<string, HTMLImageElement> = new Map();
@@ -95,6 +106,13 @@ export class RouletteRenderer {
   private _resultCloseRect: AdRect | null = null;
   private _resultPopupClosed = false;
   private _lastResult: Marble[] | null = null;
+  private _courseSilhouette: { path: string; outline: Path2D } | null = null;
+  private _courseMascots = new Map<string, HTMLImageElement>();
+  private _roundMascots?: StageDef['randomMascots'];
+  private _roundMascotBackdrops: CourseMascotArt[] = [];
+  private _courseStartY = 0;
+  private _roundMarbleTiles: number[] = [];
+  private _marbleMascotTiles = new Map<string, HTMLCanvasElement[]>();
   protected _keywordService: KeywordService;
 
   constructor() {
@@ -136,7 +154,11 @@ export class RouletteRenderer {
   }
 
   async init() {
-    await Promise.all([this._load(), this._keywordService.init()]);
+    // 외부 키워드 서버가 느려도 룰렛 캔버스와 코스 렌더링은 먼저 시작한다.
+    await this._load();
+    void this._keywordService.init().catch((error) => {
+      console.warn('[KeywordService] 초기화 실패:', error);
+    });
 
     this._canvas = document.createElement('canvas');
     this._canvas.width = canvasWidth;
@@ -212,6 +234,10 @@ export class RouletteRenderer {
       img.addEventListener('load', () => {
         rs(img);
       });
+      img.addEventListener('error', () => {
+        console.warn(`[이미지] 불러오지 못했습니다: ${url}`);
+        rs(img);
+      });
       img.src = url;
     });
   }
@@ -240,13 +266,90 @@ export class RouletteRenderer {
     await Promise.all(loadPromises);
   }
 
-  private getMarbleImage(name: string): CanvasImageSource | undefined {
-    // Priority 1: Hardcoded images
-    if (this._images[name]) {
-      return this._images[name];
+  public async setLocalMarbleImage(name: string, file: File | null): Promise<void> {
+    const key = name.trim().normalize('NFC');
+    if (!file) {
+      this.localMarbleImages.delete(key);
+      return;
     }
-    // Priority 2: Keyword sprites from API
-    return this._keywordService.getSprite(name);
+
+    const bitmap = await createImageBitmap(file);
+    try {
+      const size = Math.min(bitmap.width, bitmap.height);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('이미지 캔버스를 열 수 없습니다.');
+      ctx.drawImage(bitmap, (bitmap.width - size) / 2, (bitmap.height - size) / 2, size, size, 0, 0, 128, 128);
+      this.localMarbleImages.set(key, canvas);
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  public prepareRoundMascots(art: StageDef['randomMascots'], count: number, startY = 0) {
+    this._courseStartY = startY;
+    if (!art) {
+      this._roundMascots = undefined;
+      this._roundMascotBackdrops = [];
+      this._roundMarbleTiles = [];
+      return;
+    }
+    const tileCount = art.grid.columns * art.grid.rows;
+    const pickTile = () => Math.floor(Math.random() * tileCount);
+    this._roundMarbleTiles = Array.from({ length: count }, pickTile);
+    this._roundMascots = art;
+    const sources = shuffle(
+      [{ source: art.source, grid: art.grid }, ...(art.backgroundSources ?? [])].flatMap((background) => {
+        const tiles = background.grid ? background.grid.columns * background.grid.rows : 1;
+        this.courseMascotImage(background.source);
+        return Array.from({ length: tiles }, (_, tile) => ({ ...background, tile }));
+      })
+    );
+    this._roundMascotBackdrops = art.placements.map((placement, index) => {
+      const { tile, ...background } = sources[index % sources.length];
+      return {
+        ...background,
+        opacity: art.opacity,
+        placements: [{ ...placement, tile, x: placement.x + (Math.random() - 0.5) * 3 }],
+      };
+    });
+    this.courseMascotImage(art.source);
+  }
+
+  private getMarbleImage({ name, id }: Marble): CanvasImageSource | undefined {
+    return (
+      this.localMarbleImages.get(name.trim().normalize('NFC')) ??
+      this.marbleMascotImage(this._roundMarbleTiles[id]) ??
+      this._images[name] ??
+      this._keywordService.getSprite(name)
+    );
+  }
+
+  private marbleMascotImage(tile: number | undefined): HTMLCanvasElement | undefined {
+    const art = this._roundMascots;
+    if (tile === undefined || !art) return;
+    const source = this.courseMascotImage(art.source);
+    if (!source) return;
+    let icons = this._marbleMascotTiles.get(art.source);
+    if (!icons) {
+      icons = [];
+      this._marbleMascotTiles.set(art.source, icons);
+    }
+    if (icons[tile]) return icons[tile];
+
+    const w = source.naturalWidth / art.grid.columns;
+    const h = source.naturalHeight / art.grid.rows;
+    const size = 0.66 * Math.min(w, h);
+    const x = (tile % art.grid.columns) * w + w / 2 - size / 2;
+    const y = Math.floor(tile / art.grid.columns) * h + h * 0.45 - size / 2;
+    const icon = document.createElement('canvas');
+    icon.width = icon.height = 128;
+    const ctx = icon.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(source, x, y, size, size, 0, 0, 128, 128);
+    icons[tile] = icon;
+    return icon;
   }
 
   protected onBeforeEntities(): void {}
@@ -366,13 +469,78 @@ export class RouletteRenderer {
     }
   }
 
+  private renderCourseSign(
+    style: NonNullable<StageDef['courseStyle']>,
+    { w, heading, caption }: NonNullable<StageDef['courseStyle']>['startSign'],
+    x: number,
+    y: number
+  ) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 0.035;
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y - 0.84, w, 1.68, 0.18);
+    ctx.fillStyle = style.background[1];
+    ctx.fill();
+    ctx.strokeStyle = style.accent;
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 0.55px "Malgun Gothic", sans-serif';
+    ctx.fillText(heading, x, y - 0.22, w - 0.65);
+    ctx.fillStyle = style.accent;
+    ctx.font = 'bold 0.32px "Malgun Gothic", sans-serif';
+    ctx.fillText(caption, x, y + 0.35, w - 0.65);
+    ctx.restore();
+  }
+
+  private courseMascotImage(source: string): HTMLImageElement | undefined {
+    let image = this._courseMascots.get(source);
+    if (!image) {
+      image = new Image();
+      image.src = source;
+      this._courseMascots.set(source, image);
+    }
+    return image.complete && image.naturalWidth ? image : undefined;
+  }
+
+  private renderCourseMascot(art: CourseMascotArt) {
+    const image = this.courseMascotImage(art.source);
+    if (!image) return;
+
+    const columns = art.grid?.columns ?? 1;
+    const rows = art.grid?.rows ?? 1;
+    const tileWidth = image.naturalWidth / columns;
+    const tileHeight = image.naturalHeight / rows;
+    const longestSide = Math.max(tileWidth, tileHeight);
+    this.ctx.save();
+    this.ctx.globalAlpha = art.opacity ?? 0.36;
+    for (const { tile = 0, x, y, size } of art.placements) {
+      const sx = (tile % columns) * tileWidth;
+      const sy = Math.floor(tile / columns) * tileHeight;
+      const w = (size * tileWidth) / longestSide;
+      const h = (size * tileHeight) / longestSide;
+      this.ctx.drawImage(image, sx, sy, tileWidth, tileHeight, x - w / 2, y - h / 2, w, h);
+    }
+    this.ctx.restore();
+  }
+
   render(renderParameters: RenderParameters, uiObjects: UIObject[]) {
     this._theme = renderParameters.theme;
+    const { stage } = renderParameters;
+    const builtinStage = stages.includes(stage) ? stage : undefined;
+    const courseStyle = builtinStage?.courseStyle;
     // 이후 모든 그리기는 논리 좌표 기준 (default 에서는 배율 1)
     this.ctx.setTransform(this._pixelScale, 0, 0, this._pixelScale, 0, 0);
     this.ctx.fillStyle = this._theme.background;
+    if (courseStyle) {
+      const backdrop = this.ctx.createLinearGradient(0, 0, 0, this.height);
+      backdrop.addColorStop(0, courseStyle.background[0]);
+      backdrop.addColorStop(1, courseStyle.background[1]);
+      this.ctx.fillStyle = backdrop;
+    }
     this.ctx.fillRect(0, 0, this.width, this.height);
-
     this.ctx.save();
     this.ctx.scale(initialZoom, initialZoom);
     this.ctx.textAlign = 'left';
@@ -380,7 +548,25 @@ export class RouletteRenderer {
     this.ctx.font = '0.4pt sans-serif';
     this.ctx.lineWidth = 3 / (renderParameters.camera.zoom + initialZoom);
     renderParameters.camera.renderScene(this.ctx, { x: this.width, y: this.height }, () => {
-      this.renderAdBoards(renderParameters.stage);
+      for (const zone of courseStyle?.hellZones ?? []) {
+        this.ctx.fillStyle = zone.tint;
+        this.ctx.fillRect(-40, zone.start, 80, zone.end - zone.start);
+      }
+      if (courseStyle?.silhouette) {
+        const { path, color } = courseStyle.silhouette;
+        if (this._courseSilhouette?.path !== path) this._courseSilhouette = { path, outline: new Path2D(path) };
+        this.ctx.fillStyle = color;
+        this.ctx.fill(this._courseSilhouette.outline);
+      }
+      if (courseStyle) {
+        for (const art of courseStyle.mascots ?? []) this.renderCourseMascot(art);
+        for (const sign of courseStyle.signs) this.renderCourseSign(courseStyle, sign, sign.x, sign.y);
+      }
+      for (const backdrop of this._roundMascotBackdrops) this.renderCourseMascot(backdrop);
+      for (const art of builtinStage?.courseArtwork ?? []) {
+        if (art.anchor !== 'start') this.renderCourseMascot(art);
+      }
+      this.renderAdBoards(stage);
       this.onBeforeEntities();
       this.debugDraw?.(this.ctx);
       this.renderEntities(renderParameters.entities);
@@ -391,9 +577,35 @@ export class RouletteRenderer {
     this.onAfterScene();
 
     uiObjects.forEach((obj) => obj.render(this.ctx, renderParameters, this.width, this.height));
-    renderParameters.particleManager.render(this.ctx);
+    const waitingToStart = !renderParameters.isRunning && !renderParameters.result &&
+      renderParameters.winnerRevealSeconds === null;
+    const startArtwork = builtinStage?.courseArtwork?.find(({ anchor }) => anchor === 'start');
+    const distanceFromStart = renderParameters.camera.y - this._courseStartY;
+    if (startArtwork && (waitingToStart || (renderParameters.isRunning && distanceFromStart < 15))) {
+      const size = Math.min(this.width * 0.5, 280);
+      this.renderCourseMascot({
+        ...startArtwork,
+        opacity: waitingToStart ? 1 : Math.min(1, (15 - distanceFromStart) / 6),
+        placements: [{ x: this.width / 2, y: this.height * 0.15, size }],
+      });
+    }
+    const countdown = renderParameters.gateCountdown;
+    if (courseStyle && (waitingToStart || countdown !== null)) {
+      const scale = Math.min(48, this.width / 13);
+      this.ctx.save();
+      this.ctx.translate(this.width / 2, this.height * 0.18);
+      this.ctx.scale(scale, scale);
+      const sign =
+        countdown === null
+          ? courseStyle.startSign
+          : { w: 5.2, heading: String(Math.ceil(countdown)), caption: '자정에 금고문이 열립니다' };
+      this.renderCourseSign(courseStyle, sign, 0, 0);
+      this.ctx.restore();
+    }
     this.renderWinnerProgress(renderParameters);
     this.renderResult(renderParameters);
+    this.renderWinnerReveal(renderParameters);
+    renderParameters.particleManager.render(this.ctx);
 
     if (!this._isDirect) {
       this._displayCtx.drawImage(this._sceneCanvas, 0, 0, this._canvas.width, this._canvas.height);
@@ -429,8 +641,28 @@ export class RouletteRenderer {
           const w = shape.width * 2;
           const h = shape.height * 2;
           this.ctx.rotate(shape.rotation);
+          if (shape.fillColor) this.ctx.fillStyle = shape.fillColor;
           this.ctx.fillRect(-w / 2, -h / 2, w, h);
+          if (shape.facets) {
+            this.ctx.fillStyle = '#c4f4ff18';
+            this.ctx.beginPath();
+            this.ctx.moveTo(-w / 2, -h / 2);
+            this.ctx.lineTo(w / 2, -h / 2);
+            this.ctx.lineTo(-w / 2, h / 2);
+            this.ctx.closePath();
+            this.ctx.fill();
+          }
           this.ctx.strokeRect(-w / 2, -h / 2, w, h);
+          if (shape.decal) {
+            const image = this.courseMascotImage(shape.decal.source);
+            if (image) {
+              const width = shape.decal.width;
+              const height = (width * image.naturalHeight) / image.naturalWidth;
+              this.ctx.rotate(-shape.rotation);
+              this.ctx.shadowColor = 'transparent';
+              this.ctx.drawImage(image, -width / 2, -height / 2, width, height);
+            }
+          }
           break;
         }
         case 'circle':
@@ -449,20 +681,22 @@ export class RouletteRenderer {
     effects.forEach((effect) => effect.render(this.ctx, camera.zoom * initialZoom, this._theme));
   }
 
-  private renderMarbles({ marbles, camera, winnerRange, winners, size }: RenderParameters) {
+  private renderMarbles({ marbles, camera, stage, winnerRange, winners, size, rankFromLast, hasMultipleEntries }: RenderParameters) {
     const firstIndex = winnerRange.start - winners.length;
     const lastIndex = winnerRange.end - winners.length;
+    const nameSize = stage.finishCorridor ? (marbles.length >= 28 ? 9 : 13.5) : 16;
 
     const viewPort = { x: camera.x, y: camera.y, w: size.x, h: size.y, zoom: camera.zoom * initialZoom };
     marbles.forEach((marble, i) => {
       marble.render(
         this.ctx,
         camera.zoom * initialZoom,
-        i >= firstIndex && i <= lastIndex,
+        !(rankFromLast && hasMultipleEntries) && i >= firstIndex && i <= lastIndex,
         false,
-        this.getMarbleImage(marble.name),
+        this.getMarbleImage(marble),
         viewPort,
-        this._theme
+        this._theme,
+        nameSize
       );
     });
   }
@@ -475,13 +709,82 @@ export class RouletteRenderer {
       this._resultPopupClosed = false;
     }
     this._resultCloseRect = null;
-    if (!result) return;
+    if (!result || this._resultPopupClosed) return;
     // 1명이면 기존 하단 Winner 표시, 여러명이면 화면 중앙 당첨자 목록 팝업
-    if (result.length === 1) {
+    if (result.length === 1 && !params.rankFromLast) {
       this.renderWinner(result[0], params.theme);
-    } else if (!this._resultPopupClosed) {
+    } else {
       this.renderWinnerList(result, params);
     }
+  }
+
+  private renderWinnerReveal({ rankFromLast, isRunning, marbles, finalRoster, revealFinalists, winnerRevealSeconds, cutoffAnnouncement }: RenderParameters) {
+    const lastTwo = rankFromLast && isRunning && marbles.length === 2;
+    if (!lastTwo && winnerRevealSeconds === null) {
+      if (!isRunning || !rankFromLast) return;
+      if (finalRoster) {
+        const cutoff = cutoffAnnouncement && `${cutoffAnnouncement.rank}등 확정 · ${cutoffAnnouncement.marble.name}`;
+        this.renderAnnouncement(`남은 참가자 · ${finalRoster.length}명`, finalRoster, true, cutoff);
+      } else if (cutoffAnnouncement) {
+        this.renderAnnouncement(`${cutoffAnnouncement.rank}등 확정`, [cutoffAnnouncement.marble]);
+      }
+      return;
+    }
+    const finalists = pickLastUniqueWinners(revealFinalists ?? marbles, 2).sort((a, b) => a.id - b.id);
+    const label = winnerRevealSeconds === null
+      ? (finalists.length === 2 ? '최종 두 구슬' : '최종 후보')
+      : `1등 발표 · ${Math.max(1, Math.ceil(winnerRevealSeconds))}초`;
+    this.renderAnnouncement(label, finalists);
+  }
+
+  private renderAnnouncement(label: string, finalists: Marble[], showRoster = false, cutoff?: string) {
+    const ctx = this.ctx;
+    const w = showRoster ? Math.min(this.width - 20, 86 * finalists.length + 24) : Math.min(this.width * 0.72, 385);
+    const x = (this.width - w) / 2;
+    const y = showRoster ? 10 : Math.max(10, this.height * 0.075);
+    const h = (showRoster ? 62 : 67) + (cutoff ? 23 : 0);
+    ctx.save();
+    ctx.fillStyle = '#171614fa';
+    ctx.strokeStyle = '#8d744c';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 11);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f1ce8d';
+    ctx.font = `700 ${showRoster ? 16 : 17}px "Malgun Gothic", sans-serif`;
+    ctx.fillText(label, x + w / 2, y + (showRoster ? 17 : 19), w - 20);
+    if (finalists.length === 1 && !showRoster) {
+      ctx.fillStyle = '#fff5df';
+      ctx.font = '800 24px "Malgun Gothic", sans-serif';
+      ctx.fillText(finalists[0].name, x + w / 2, y + 47, w - 24);
+      ctx.restore();
+      return;
+    }
+    const cellWidth = (w - 24) / finalists.length;
+    const showDots = !showRoster || cellWidth >= 55;
+    ctx.font = `700 ${showRoster ? Math.max(11, Math.min(20, cellWidth / 2.4)) : 22}px "Malgun Gothic", sans-serif`;
+    ctx.textAlign = showDots ? 'left' : 'center';
+    finalists.forEach((marble, i) => {
+      const cellX = x + 12 + i * cellWidth;
+      if (showDots) {
+        ctx.fillStyle = marble.color;
+        ctx.beginPath();
+        ctx.arc(cellX + 8, y + (showRoster ? 43 : 46), 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#f9f5ef';
+      ctx.fillText(marble.name, cellX + (showDots ? 20 : cellWidth / 2), y + (showRoster ? 43 : 46), Math.max(1, cellWidth - (showDots ? 26 : 4)));
+    });
+    if (cutoff) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#f1ce8d';
+      ctx.font = '700 14px "Malgun Gothic", sans-serif';
+      ctx.fillText(cutoff, x + w / 2, y + h - 15, w - 20);
+    }
+    ctx.restore();
   }
 
   /** 결과 팝업 닫기 버튼을 눌렀는지 */
@@ -498,36 +801,47 @@ export class RouletteRenderer {
    * 우측은 랭킹 리스트가 구슬 수만큼 내려오므로 겹친다. 좌측은 미니맵이 세로로 긴
    * 스트립이라 그 오른쪽에 붙인다.
    */
-  private renderWinnerProgress({ winners, winnerRange, result, theme }: RenderParameters) {
+  private renderWinnerProgress({ stage, marbles, winners, winnerRange, result, isRunning, rankFromLast, hasMultipleEntries, finalRoster, cutoffAnnouncement }: RenderParameters) {
     const { start, end } = winnerRange;
-    if (end <= start) return; // 1명 추첨은 기존 하단 Winner 표시를 쓴다
+    if (stage.finishCorridor && (result || (!finalRoster && marbles.length <= 2))) return;
+    if (rankFromLast && hasMultipleEntries && !result && !finalRoster) return;
+    if (end <= start || (!isRunning && !result)) return;
 
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
 
-    const lineHeight = Math.min(24, Math.max(14, h * 0.042));
+    const total = end - start + 1;
+    // 결승에서 같은 이름의 구슬이 아직 남아 있으면 그 사람의 순위는 미확정이다.
+    const confirmed = result ?? (hasMultipleEntries && finalRoster
+      ? pickLastUniqueWinners([...winners, ...finalRoster], total).slice(finalRoster.length).reverse()
+      : winners.slice(start, end + 1));
+    if (!confirmed.length) return;
+
+    const panelY = finalRoster ? MINIMAP_INSET + (cutoffAnnouncement ? 98 : 75) : MINIMAP_INSET;
+    const fitLineHeight = finalRoster ? (h - panelY - MINIMAP_INSET) / (Math.min(confirmed.length, 10) + 2.55) : Infinity;
+    const lineHeight = Math.min(24, Math.max(14, h * 0.042), Math.max(12, fitLineHeight));
     const pad = lineHeight * 0.6;
     const rankWidth = lineHeight * 1.9;
     const headerFont = `bold ${lineHeight * 0.7}px sans-serif`;
     const rankFont = `${lineHeight * 0.6}px sans-serif`;
     const nameFont = `bold ${lineHeight * 0.72}px sans-serif`;
 
-    // 확정 전에는 골인한 당첨자만, 확정 후에는 최종 명단(조기 확정분 포함)을 쓴다
-    const confirmed = result ?? winners.slice(start, end + 1);
-    const header = `Winners ${confirmed.length} / ${end - start + 1}`;
+    const header = rankFromLast ? `당첨자 ${confirmed.length} / ${total}` : `Winners ${confirmed.length} / ${total}`;
 
-    // 화면을 넘기면 오래된 쪽을 접는다. 전체 명단은 어차피 중앙 팝업에서 보여준다
-    const maxRows = Math.max(1, Math.floor((h * 0.55) / lineHeight) - 2);
-    const hidden = Math.max(0, confirmed.length - maxRows);
+    const maxRows = Math.max(1, Math.min(3, Math.floor((h * 0.4) / lineHeight) - 2));
+    const hidden = finalRoster ? 0 : Math.max(0, confirmed.length - maxRows);
     const shown = confirmed.slice(hidden);
-    const foldLabel = `+${hidden} more`;
+    const foldLabel = rankFromLast ? `외 ${hidden}명` : `+${hidden} more`;
+    const rowsPerColumn = finalRoster ? Math.max(1, Math.floor((h - panelY - MINIMAP_INSET) / lineHeight - 2.55)) : shown.length;
+    const columns = Math.ceil(shown.length / rowsPerColumn);
 
     ctx.save();
 
     ctx.font = headerFont;
-    let contentW = ctx.measureText(header).width;
+    const headerWidth = ctx.measureText(header).width;
     ctx.font = nameFont;
+    let contentW = 0;
     for (const marble of shown) {
       contentW = Math.max(contentW, rankWidth + ctx.measureText(marble.name).width);
     }
@@ -536,124 +850,171 @@ export class RouletteRenderer {
       contentW = Math.max(contentW, ctx.measureText(foldLabel).width);
     }
 
-    const panelW = Math.min(contentW + pad * 2, w * PROGRESS_MAX_WIDTH_RATIO);
-    const rows = shown.length + (hidden > 0 ? 1 : 0);
+    const maxPanelWidth = w * (columns > 1 ? 0.65 : PROGRESS_MAX_WIDTH_RATIO);
+    const panelW = Math.min(Math.max(headerWidth, (contentW + pad) * columns - pad) + pad * 2, maxPanelWidth);
+    const columnWidth = (panelW - pad) / columns;
+    const rows = Math.min(shown.length, rowsPerColumn) + (hidden > 0 ? 1 : 0);
     // 헤더와 목록 사이 간격은 목록이 있을 때만 준다. 항상 주면 당첨자가 없을 때
     // 아래쪽에만 빈 공간이 남아 위아래 여백이 어긋난다
     const headerGap = rows > 0 ? lineHeight * 0.35 : 0;
     const panelH = pad * 2 + lineHeight + headerGap + rows * lineHeight;
     const panelX = MINIMAP_INSET + MINIMAP_WIDTH + pad;
-    const panelY = MINIMAP_INSET; // 미니맵 상단과 맞춘다
 
-    ctx.fillStyle = theme.winnerBackground;
-    ctx.fillRect(panelX, panelY, panelW, panelH);
+    ctx.fillStyle = '#101926ed';
+    ctx.beginPath();
+    ctx.roundRect(panelX, panelY, panelW, panelH, 12);
+    ctx.fill();
     ctx.strokeStyle = PROGRESS_ACCENT;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(panelX, panelY, panelW, panelH);
+    ctx.lineWidth = 1;
+    ctx.stroke();
 
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.font = headerFont;
-    ctx.fillStyle = theme.winnerText;
-    ctx.fillText(header, panelX + pad, panelY + pad + lineHeight / 2);
+    ctx.fillStyle = '#e7f0fa';
+    ctx.fillText(header, panelX + pad, panelY + pad + lineHeight / 2, panelW - 2 * pad);
 
-    let y = panelY + pad + lineHeight + headerGap + lineHeight / 2;
+    let firstRowY = panelY + pad + lineHeight + headerGap + lineHeight / 2;
     if (hidden > 0) {
       ctx.font = rankFont;
-      ctx.fillStyle = theme.winnerText;
-      ctx.fillText(foldLabel, panelX + pad, y);
-      y += lineHeight;
+      ctx.fillStyle = '#adc0d4';
+      ctx.fillText(foldLabel, panelX + pad, firstRowY);
+      firstRowY += lineHeight;
     }
 
     shown.forEach((marble, i) => {
+      const x = panelX + Math.floor(i / rowsPerColumn) * columnWidth;
+      const y = firstRowY + (i % rowsPerColumn) * lineHeight;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(panelX, y - lineHeight / 2, panelW, lineHeight);
+      ctx.rect(x, y - lineHeight / 2, columnWidth, lineHeight);
       ctx.clip();
 
       ctx.font = rankFont;
-      ctx.fillStyle = theme.winnerText;
-      ctx.fillText(`#${start + hidden + i + 1}`, panelX + pad, y);
+      ctx.fillStyle = '#ffe09a';
+      const index = hidden + i;
+      const label = rankFromLast ? `${result ? index + 1 : total - index}등` : `#${start + index + 1}`;
+      ctx.fillText(label, x + pad, y);
 
       ctx.font = nameFont;
-      ctx.fillStyle = `hsl(${marble.hue} 100% ${theme.marbleLightness}%)`;
-      ctx.fillText(marble.name, panelX + pad + rankWidth, y);
+      ctx.fillStyle = '#e7f0fa';
+      ctx.fillText(marble.name, x + pad + rankWidth, y, Math.max(1, columnWidth - pad - rankWidth));
       ctx.restore();
-      y += lineHeight;
     });
 
     ctx.restore();
   }
 
-  /** 당첨자가 여러명일 때 화면 중앙에 목록 팝업을 그린다 */
-  private renderWinnerList(winners: Marble[], { theme, winnerRange }: RenderParameters) {
+  /** 1등과 나머지 당첨자를 발표 화면에 표시한다. */
+  private renderWinnerList(winners: Marble[], { winnerRange, rankFromLast, resultMarbleRanks }: RenderParameters) {
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
-
-    const lineHeight = Math.min(32, Math.max(16, h * 0.05));
-    const padding = lineHeight;
-    const titleHeight = lineHeight * 2;
-
-    // 세로로 다 안 들어가면 열을 늘린다
-    const maxRows = Math.max(
-      1,
-      Math.floor((h * RESULT_PANEL_MAX_HEIGHT_RATIO - titleHeight - padding * 2) / lineHeight)
-    );
-    const cols = Math.max(1, Math.ceil(winners.length / maxRows));
-    const rows = Math.ceil(winners.length / cols);
-
-    const colWidth = Math.min(RESULT_COLUMN_MAX_WIDTH, (w * RESULT_PANEL_MAX_WIDTH_RATIO - padding * 2) / cols);
+    const lineHeight = Math.min(40, Math.max(18, h * 0.078));
+    const padding = lineHeight * 0.62;
+    const titleHeight = lineHeight * 1.45;
+    const champion = rankFromLast ? winners[0] : undefined;
+    const championHeight = champion ? lineHeight * 2.6 : 0;
+    const listed = champion ? winners.slice(1) : winners;
+    const availableRows = Math.max(1, Math.floor(
+      (h * RESULT_PANEL_MAX_HEIGHT_RATIO - titleHeight - championHeight - padding) / lineHeight
+    ));
+    const cols = Math.max(champion && listed.length >= 7 ? 2 : 1, Math.ceil(listed.length / availableRows));
+    const rows = Math.ceil(listed.length / cols);
+    const maxColWidth = champion && cols <= 2 ? RESULT_COLUMN_MAX_WIDTH * 1.4 : RESULT_COLUMN_MAX_WIDTH;
+    const colWidth = Math.min(maxColWidth, (w * RESULT_PANEL_MAX_WIDTH_RATIO - padding * 2) / cols);
     const panelW = colWidth * cols + padding * 2;
-    const panelH = titleHeight + rows * lineHeight + padding;
+    const panelH = titleHeight + championHeight + rows * lineHeight + padding;
     const panelX = (w - panelW) / 2;
     const panelY = (h - panelH) / 2;
 
     ctx.save();
-
-    ctx.fillStyle = theme.winnerBackground;
+    ctx.fillStyle = '#08090bdb';
     ctx.fillRect(0, 0, w, h);
-
-    ctx.fillStyle = theme.background;
-    ctx.fillRect(panelX, panelY, panelW, panelH);
-    ctx.strokeStyle = theme.winnerText;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(panelX, panelY, panelW, panelH);
+    ctx.fillStyle = '#141618';
+    ctx.strokeStyle = '#735f43';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(panelX, panelY, panelW, panelH, 18);
+    ctx.fill();
+    ctx.stroke();
 
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
-    ctx.fillStyle = theme.winnerText;
-    ctx.font = `bold ${lineHeight * 1.1}px sans-serif`;
-    ctx.fillText(`Winners (${winners.length})`, w / 2, panelY + titleHeight / 2);
+    ctx.fillStyle = '#eee9df';
+    ctx.font = `700 ${lineHeight * 0.81}px "Malgun Gothic", sans-serif`;
+    const title = rankFromLast ? '최종 당첨자 · ' + winners.length + '명' : 'Winners · ' + winners.length;
+    ctx.fillText(title, w / 2, panelY + titleHeight / 2, panelW - padding);
+    if (!rankFromLast) this._resultCloseRect = drawCloseCircle(ctx, panelX + panelW, panelY, closeButtonSize(h), '#222');
 
-    // 버튼 중심을 팝업 우상단 꼭지점에 맞춰 걸쳐놓는다. 뒤가 비치지 않게 불투명하게 채우되,
-    // 검정으로 채우면 다크 테마에서 배경과 같아져 버튼으로 안 보이므로 대비되는 색을 쓴다
-    this._resultCloseRect = drawCloseCircle(ctx, panelX + panelW, panelY, closeButtonSize(h), '#222');
+    if (champion) {
+      const top = panelY + titleHeight;
+      const gold = ctx.createLinearGradient(0, top, 0, top + championHeight);
+      gold.addColorStop(0, '#3b3021');
+      gold.addColorStop(1, '#28231d');
+      ctx.fillStyle = gold;
+      ctx.strokeStyle = '#826842';
+      ctx.beginPath();
+      ctx.roundRect(panelX + padding, top, panelW - padding * 2, championHeight - padding * 0.45, 11);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffdf90';
+      ctx.font = '700 ' + lineHeight * 0.7 + 'px "Malgun Gothic", sans-serif';
+      ctx.fillText('1등', w / 2, top + lineHeight * 0.48);
+      ctx.fillStyle = '#fff5d7';
+      ctx.font = '800 ' + lineHeight * 1.46 + 'px "Malgun Gothic", sans-serif';
+      ctx.fillText(champion.name, w / 2, top + lineHeight * 1.55, panelW - padding * 3);
+    }
 
-    const rankWidth = lineHeight * 1.8;
-    winners.forEach((marble, i) => {
+    const rankWidth = lineHeight * 1.45;
+    const avatarRadius = lineHeight * 0.3;
+    listed.forEach((marble, i) => {
       const col = Math.floor(i / rows);
       const row = i % rows;
       const x = panelX + padding + col * colWidth;
-      const y = panelY + titleHeight + row * lineHeight + lineHeight / 2;
-
+      const y = panelY + titleHeight + championHeight + row * lineHeight + lineHeight / 2;
+      const rank = champion ? i + 2 : winnerRange.start + i + 1;
       ctx.save();
       ctx.beginPath();
       ctx.rect(x, y - lineHeight / 2, colWidth, lineHeight);
       ctx.clip();
+      ctx.fillStyle = '#202225';
+      ctx.beginPath();
+      ctx.roundRect(x + 2, y - lineHeight * 0.43, colWidth - 4, lineHeight * 0.86, 6);
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = rank === 2 ? '#d8e8fc' : rank === 3 ? '#efbf9d' : '#c5d7e9';
+      ctx.font = '700 ' + lineHeight * 0.56 + 'px "Malgun Gothic", sans-serif';
+      ctx.fillText(rankFromLast ? rank + '등' : '#' + rank, x + rankWidth / 2, y);
 
-      ctx.textAlign = 'right';
-      ctx.fillStyle = theme.winnerText;
-      ctx.font = `${lineHeight * 0.6}px sans-serif`;
-      ctx.fillText(`#${winnerRange.start + i + 1}`, x + rankWidth * 0.8, y);
+      const avatarX = x + rankWidth + avatarRadius;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(avatarX, y, avatarRadius, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = marble.color;
+      ctx.fill();
+      const avatar = this.getMarbleImage(marble);
+      if (avatar) ctx.drawImage(avatar, avatarX - avatarRadius, y - avatarRadius, avatarRadius * 2, avatarRadius * 2);
+      ctx.restore();
 
+      const marbleRank = resultMarbleRanks?.get(marble);
+      let rankDetailWidth = 0;
+      if (marbleRank !== undefined && marbleRank !== rank && colWidth > 140) {
+        const label = `구슬 ${marbleRank}위`;
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#d2bb92';
+        ctx.font = `600 ${lineHeight * 0.36}px "Malgun Gothic", sans-serif`;
+        rankDetailWidth = ctx.measureText(label).width + 14;
+        ctx.fillText(label, x + colWidth - 8, y);
+      }
       ctx.textAlign = 'left';
-      ctx.fillStyle = `hsl(${marble.hue} 100% ${theme.marbleLightness}%)`;
-      ctx.font = `bold ${lineHeight * 0.75}px sans-serif`;
-      ctx.fillText(marble.name, x + rankWidth, y);
+      ctx.fillStyle = '#f1f6fc';
+      ctx.font = '700 ' + lineHeight * 0.69 + 'px "Malgun Gothic", sans-serif';
+      const nameInset = rankWidth + avatarRadius * 2 + lineHeight * 0.26;
+      ctx.fillText(marble.name, x + nameInset, y, Math.max(1, colWidth - nameInset - rankDetailWidth - 5));
       ctx.restore();
     });
-
     ctx.restore();
   }
 
@@ -666,7 +1027,7 @@ export class RouletteRenderer {
     const marbleSize = 100;
     const marbleCenterX = this.width - marbleSize / 2 - 20;
     const marbleCenterY = this.height - winnerAreaHeight / 2;
-    const marbleImage = this.getMarbleImage(winner.name);
+    const marbleImage = this.getMarbleImage(winner);
 
     if (marbleImage) {
       this.ctx.drawImage(

@@ -1,53 +1,68 @@
 import { pad } from './utils';
 
 export class VideoRecorder {
-  private targetCanvas: HTMLCanvasElement;
-  private mediaRecorder: MediaRecorder;
-  private videoStream: MediaStream;
-
+  private recorder?: MediaRecorder;
   private chunks: Blob[] = [];
 
-  constructor(canvas: HTMLCanvasElement) {
-    this.targetCanvas = canvas;
-    this.videoStream = this.targetCanvas.captureStream();
-    this.mediaRecorder = new MediaRecorder(this.videoStream, {
-      videoBitsPerSecond: 6000000,
-    });
+  constructor(private readonly canvas: HTMLCanvasElement) {}
+
+  get isSupported() {
+    return typeof MediaRecorder !== 'undefined' && typeof this.canvas.captureStream === 'function';
   }
 
-  public get isRecording() {
-    return this.mediaRecorder.state === 'recording';
+  get isRecording() {
+    return this.recorder?.state === 'recording';
   }
 
-  public async start() {
+  async start() {
     if (this.isRecording) return;
-    return new Promise<void>((rs) => {
-      this.chunks = [];
-      this.mediaRecorder.ondataavailable = (e: BlobEvent) => {
-        this.chunks.push(e.data);
-      };
-      this.mediaRecorder.onstop = () => {
-        const blob = new Blob(this.chunks, { type: 'video/mp4' });
-        const videoUrl = URL.createObjectURL(blob);
-        const downloadLink = document.createElement('a');
-        const d = new Date();
+    if (!this.isSupported) throw new Error('이 브라우저에서는 화면 녹화를 지원하지 않습니다.');
 
-        downloadLink.href = videoUrl;
-        downloadLink.download = `marble_roulette_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.mp4`;
-        downloadLink.click();
-        downloadLink.remove();
-        URL.revokeObjectURL(videoUrl);
+    const stream = this.canvas.captureStream(30);
+    try {
+      const mimeType = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((type) =>
+        MediaRecorder.isTypeSupported(type)
+      );
+      const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6000000 });
+      this.recorder = recorder;
+      this.chunks = [];
+      recorder.ondataavailable = ({ data }) => {
+        if (data.size) this.chunks.push(data);
       };
-      this.mediaRecorder.onstart = () => {
-        rs();
-      };
-      this.mediaRecorder.start();
-    });
+      await new Promise<void>((resolve, reject) => {
+        recorder.onstart = () => resolve();
+        recorder.onerror = () => reject(new Error('화면 녹화를 시작하지 못했습니다.'));
+        recorder.start();
+      });
+    } catch (error) {
+      stream.getTracks().forEach((track) => track.stop());
+      this.recorder = undefined;
+      throw error;
+    }
   }
 
-  public stop() {
-    if (this.mediaRecorder.state === 'recording') {
-      this.mediaRecorder.stop();
-    }
+  stop(): Promise<File | undefined> {
+    const recorder = this.recorder;
+    if (recorder?.state !== 'recording') return Promise.resolve(undefined);
+
+    return new Promise((resolve, reject) => {
+      recorder.onstop = () => {
+        recorder.stream.getTracks().forEach((track) => track.stop());
+        this.recorder = undefined;
+        const chunks = this.chunks;
+        this.chunks = [];
+        if (!chunks.length) {
+          reject(new Error('저장할 녹화 데이터가 없습니다.'));
+          return;
+        }
+        const type = chunks[0].type || recorder.mimeType;
+        const extension = type.startsWith('video/mp4') ? 'mp4' : 'webm';
+        const date = new Date();
+        const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+        const filename = `marble_roulette_${stamp}.${extension}`;
+        resolve(new File(chunks, filename, { type }));
+      };
+      recorder.stop();
+    });
   }
 }
