@@ -533,6 +533,7 @@ const nightPotBaffles: MapEntity[] = [
 
 const nightPotBlueLines: MapEntity[] = [
   [[12.8, 92], [14.4, 90]],
+  [[13.2, 90], [11.6, 88]],
 ].map((points): MapEntity => ({
   type: 'static',
   position: { x: potOffsetX, y: potOffsetY },
@@ -1119,7 +1120,7 @@ const nightWheelObstacles: MapEntity[] = [
   ...[0, Math.PI / 2].map((rotation): MapEntity => ({
     type: 'kinematic',
     position: { x: nightFinalCrossX, y: nightFinalCrossY },
-    shape: { type: 'box', width: 2.4, height: 0.14, rotation, color: '#b3ccff' },
+    shape: { type: 'box', width: 3.0, height: 0.14, rotation, color: '#b3ccff' },
     props: { density: 1, angularVelocity: 2.8, restitution: 0.3 },
   })),
 ];

@@ -198,7 +198,7 @@ export class Roulette extends EventTarget {
       this._camera.update({
         marbles: this._marbles,
         stage: this._stage,
-        intensity: finalDuel ? 1 : this._zoomIntensity ?? Math.max(0, 1 - this._goalDist / zoomThreshold),
+        intensity: finalDuel ? 0.18 : this._zoomIntensity ?? Math.max(0, 1 - this._goalDist / zoomThreshold),
         targetIndex: cameraTargetIndex,
         // 첫 골인 전에는 카메라가 커트라인 대신 선두를 따라가므로 커트라인 쪽 판단을 넘기지 않는다
         focusOnRival: cameraTargetIndex === this._targetIndex && this._focusOnRival,

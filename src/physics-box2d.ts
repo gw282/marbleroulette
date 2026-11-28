@@ -5,6 +5,8 @@ import type { MapEntity, MapEntityState } from './types/MapEntity.type';
 
 type PhysicsEntity = { body: Box2D.b2Body; burst?: MapEntity['props']['burst'] } & MapEntityState;
 
+const FINISH_UPWARD_SPEED_LIMIT = 2.5;
+
 function wallXAt(points: [number, number][], y: number): number {
   const index = points.findIndex(([, endY]) => endY > y);
   if (index === 0) return points[0][0];
@@ -386,6 +388,23 @@ export class Box2dPhysics implements IPhysics {
     }
   }
 
+  private limitFinishUpwardVelocity() {
+    const track = this.finishTrack;
+    if (!track) return;
+    const entryY = track.corridor.left[0][1];
+    for (const id in this.marbleMap) {
+      const body = this.marbleMap[id];
+      const y = body.GetPosition().y;
+      if (y < entryY - 1 || y > track.goalY + 2) continue;
+      // 결승 구간의 폭발과 재시도 충격 뒤에 위쪽 속도를 제한해 코스 역주행을 막는다.
+      const velocity = body.GetLinearVelocity();
+      if (velocity.y < -FINISH_UPWARD_SPEED_LIMIT) {
+        velocity.Set(velocity.x, -FINISH_UPWARD_SPEED_LIMIT);
+        body.SetLinearVelocity(velocity);
+      }
+    }
+  }
+
   private releaseStalledFinishMarble(
     id: number,
     body: Box2D.b2Body,
@@ -467,5 +486,6 @@ export class Box2dPhysics implements IPhysics {
         }
       }
     }
+    this.limitFinishUpwardVelocity();
   }
 }
