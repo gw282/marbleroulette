@@ -1,0 +1,46 @@
+<!DOCTYPE html><html lang=en><script type=importmap>{"imports":{"2JsC7":"/marbleroulette/night-mg-blue-trio-cutouts.82a499af.png","2rDQN":"/marbleroulette/Box2D.simd.dd31b167.wasm","5CcMv":"/marbleroulette/night-mg-bluebird-cutouts.38884ea4.png","5KQ6B":"/marbleroulette/night-finish-winners.2300dbbc.png","8BShk":"/marbleroulette/Box2D.simd.13a3a125.js","9DwmV":"/marbleroulette/kkwak.673a610d.png","9YLvj":"/marbleroulette/waldokun.7e88dd59.png","Gr6m5":"/marbleroulette/kfcc-official-mark.e0838021.jpg","cdgIR":"/marbleroulette/chamru.d6926a56.png","fkRhi":"/marbleroulette/junyoop.d27f0cbf.png","h7cmx":"/marbleroulette/Box2D.b9b16b27.wasm","hFJAw":"/marbleroulette/night-mg-cat-cutout.0d4cf0a4.png","hrTs6":"/marbleroulette/night-finish-cheer-25.82a60f11.png","iPRcT":"/marbleroulette/mg-blue-expedition.7b934006.png","ilUZb":"/marbleroulette/Box2D.4b04ba8e.js","juMvj":"/marbleroulette/ff.7fdc9e82.svg","jw4nH":"/marbleroulette/mg-digital-friends-sprites.5f08e678.png","lfSvD":"/marbleroulette/kubin.f3647b70.png"}}</script><meta charset=UTF-8><meta http-equiv=X-UA-Compatible content="ie=edge"><title>Marble Roulette 마블룰렛</title><meta name=viewport content="width=device-width, initial-scale=1.0"><link rel=apple-touch-icon sizes=57x57 href=/marbleroulette/apple-icon-57x57.5ecd1650.png><link rel=apple-touch-icon sizes=60x60 href=/marbleroulette/apple-icon-60x60.b46a75af.png><link rel=apple-touch-icon sizes=72x72 href=/marbleroulette/apple-icon-72x72.4726ed35.png><link rel=apple-touch-icon sizes=76x76 href=/marbleroulette/apple-icon-76x76.72dbc1e1.png><link rel=apple-touch-icon sizes=114x114 href=/marbleroulette/apple-icon-114x114.6cefcd75.png><link rel=apple-touch-icon sizes=120x120 href=/marbleroulette/apple-icon-120x120.462d8e84.png><link rel=apple-touch-icon sizes=144x144 href=/marbleroulette/apple-icon-144x144.36ef70f8.png><link rel=apple-touch-icon sizes=152x152 href=/marbleroulette/apple-icon-152x152.1f1d2b56.png><link rel=apple-touch-icon sizes=180x180 href=/marbleroulette/apple-icon-180x180.33666671.png><link rel=icon type=image/png sizes=192x192 href=/marbleroulette/android-icon-192x192.6c0734fc.png><link rel=icon type=image/png sizes=32x32 href=/marbleroulette/favicon-32x32.b3414860.png><link rel=icon type=image/png sizes=96x96 href=/marbleroulette/favicon-96x96.b086bd80.png><link rel=icon type=image/png sizes=16x16 href=/marbleroulette/favicon-16x16.b88a3ef4.png><link rel=manifest href=/marbleroulette/assets/manifest.webmanifest><meta name=msapplication-TileColor content=#ffffff><meta name=msapplication-TileImage content=/marbleroulette/ms-icon-144x144.e402ee4a.png><meta name=theme-color content=#ffffff><meta name=description content="구슬을 굴려 당첨자를 뽑는 추첨기"><meta property=og:url content=https://gw282.github.io/marbleroulette/><meta property=og:title content="Marble Roulette"><meta property=og:description content="마블 룰렛 공식 사이트"><meta property=og:site_name content=gw282.github.io><meta property=og:type content=website><link rel=stylesheet href=/marbleroulette/marbleroulette.0e88b5a6.css><body>
+<script type=module src=/marbleroulette/marbleroulette.9d1a49ef.js></script>
+<script>let previewTimer;function getNames(){return document.querySelector("#in_names").value.trim().split(/[,\r\n]/g).map(e=>e.trim()).filter(e=>!!e)}function parseName(e){let t=/(\/\d+)/,n=/(\*\d+)/,r=t.test(e),i=n.test(e),o=/^\s*([^\/*]+)?/.exec(e)[1];return{name:o,weight:r?parseInt(t.exec(e)[1].replace("/","")):1,count:i?parseInt(n.exec(e)[1].replace("*","")):1}}let winnerCount=10,participants=[],ready=!1;function readParticipants(){let e=getNames(),t=new Map;for(let n of e){let{name:e,weight:r,count:i}=parseName(n),o=e?.trim().normalize("NFC");if(!o||!Number.isSafeInteger(i)||i<1||t.has(o))continue;let d=i>1?"*"+i:"";t.set(o,(r>1?o+"/"+r:o)+d)}participants=[...t.values()],refreshSetup(),localStorage.setItem("mbr_names",e.join(","))}function updatePreview(){window.roulette.setMarbles(participants),window.roulette.setLastWinnerCount(winnerCount)}function getReady(){clearTimeout(previewTimer),readParticipants(),updatePreview()}function refreshSetup(){let e=document.querySelector("#winnerCount"),t=participants.length,n=e.valueAsNumber,r=Number.isSafeInteger(n)&&n>=1;ready=r&&n<=t,e.setAttribute("aria-invalid",String(!r||t>0&&n>t)),document.querySelector("#btnStart").disabled=!ready,document.querySelector("#participantStatus").textContent=r?t>0&&!ready?"당첨자 수는 서로 다른 참가자 수를 넘을 수 없어요.":"":"당첨자 수를 1 이상의 정수로 입력해 주세요.",r&&(winnerCount=n,localStorage.setItem("mbr_winner_count",String(winnerCount)))}function initialize(){let e;if(!window.roulette||!window.roulette.isReady){console.log("does not loaded yet"),setTimeout(initialize,100);return}console.log("initializing start");let t=new URLSearchParams(window.location.search).get("names"),n=document.querySelector("#in_names");function r(){readParticipants(),clearTimeout(previewTimer),previewTimer=setTimeout(updatePreview,300)}n.value||(n.value=t?t.replace(/,/g,"\n"):localStorage.getItem("mbr_names")||""),n.addEventListener("compositionstart",()=>clearTimeout(previewTimer)),n.addEventListener("compositionend",r),n.addEventListener("input",e=>{e.isComposing||r()});let i=document.querySelector("#winnerCount"),o=Number(localStorage.getItem("mbr_winner_count"));Number.isSafeInteger(o)&&o>=1&&(i.value=String(o)),i.addEventListener("input",()=>{refreshSetup(),window.roulette.setLastWinnerCount(winnerCount)}),document.querySelector("#btnShuffle").addEventListener("click",()=>{getReady()}),document.querySelector("#btnStart").addEventListener("click",()=>{ready&&(clearTimeout(previewTimer),window.roulette.armFanfare(),updatePreview(),ready=!1,document.querySelector("#btnStart").disabled=!0,document.querySelector("#settings").classList.add("hide"),window.ads?window.ads.beginRound(()=>window.roulette.start()):window.roulette.start())});let d=document.querySelector("#chkAutoRecording"),a=document.querySelector("#recordingStatus");d.disabled=!window.roulette.canRecord,d.disabled&&(d.parentElement.title="이 브라우저에서는 화면 녹화를 지원하지 않습니다."),d.addEventListener("change",()=>{window.options.autoRecording=d.checked,window.roulette.setAutoRecording(d.checked)}),window.roulette.addEventListener("recordingstate",e=>{a.hidden=!e.detail});let l=document.querySelector("#btnResultDone"),c=document.querySelector("#saveRecording");window.roulette.addEventListener("recordingready",({detail:t})=>{e&&URL.revokeObjectURL(e),c.href=e=URL.createObjectURL(t),c.download=t.name,c.hidden=l.hidden,c.click(),s("녹화 파일은 브라우저 다운로드(Ctrl+J)에서 확인하세요.")}),l.addEventListener("click",()=>window.roulette.closeRoundResult()),window.roulette.addEventListener("goal",()=>{ready=!1,l.hidden=!1}),window.roulette.addEventListener("resultclose",()=>{l.hidden=!0,c.hidden=!0,getReady(),document.querySelector("#settings").classList.remove("hide"),document.querySelector("#btnStart").focus()}),window.roulette.addEventListener("message",e=>{s(e.detail)});let u=document.querySelector("#btnFullscreen");function s(e){let t=document.createElement("div");t.classList.add("toast"),t.innerHTML=e,window.translateElement&&(console.log("try to translate"),window.translateElement(t)),document.body.appendChild(t),setTimeout(()=>{document.body.removeChild(t)},1200)}u.hidden=!document.fullscreenEnabled,u.addEventListener("click",async()=>{try{document.fullscreenElement?await document.exitFullscreen():await document.documentElement.requestFullscreen()}catch{s("브라우저 전체 화면은 F11로 열 수 있어요.")}}),document.addEventListener("fullscreenchange",()=>{u.textContent=document.fullscreenElement?"전체 화면 종료":"전체 화면"}),document.querySelector("#btnShuffle").click()}document.addEventListener("DOMContentLoaded",()=>{initialize()});</script>
+<h1 class=sr-only>Marble Roulette™ 마블 룰렛™ - 랜덤 추첨기</h1>
+<div id=settings class=settings aria-labelledby=setupTitle>
+  <header class=setup-header>
+    <div class=setup-mark aria-hidden=true><i class="icon trophy"></i></div>
+    <h2 id=setupTitle>송년회 마블 룰렛</h2>
+    <button id=btnFullscreen type=button hidden>전체 화면</button>
+  </header>
+  <div class=left>
+    <label class=name-label for=in_names>이름들을 입력하세요</label>
+    <textarea id=in_names placeholder="쉼표나 줄바꿈으로 구분하세요. 예: 김민지*3" aria-describedby=participantStatus></textarea>
+    <p id=participantStatus class=participant-status role=status></p>
+  </div>
+  <div class=actions>
+    <div class=recording-control>
+      <label for=chkAutoRecording>화면 녹화</label>
+      <input type=checkbox id=chkAutoRecording>
+    </div>
+    <div class=winner-control>
+      <label for=winnerCount>당첨자 수</label>
+      <div class=winner-input>
+        <input id=winnerCount type=number min=1 step=1 value=10 inputmode=numeric aria-describedby=participantStatus>
+      </div>
+    </div>
+    <button id=btnShuffle>
+      <i class="icon shuffle"></i>
+      <span data-trans>Shuffle</span>
+    </button>
+    <button id=btnStart disabled>
+      <i class="icon play"></i>
+      <span>추첨 시작</span>
+    </button>
+  </div>
+</div>
+<div class=result-actions>
+  <a id=saveRecording hidden>녹화 저장</a>
+  <button id=btnResultDone type=button hidden>결과 닫기</button>
+</div>
+<div id=recordingStatus role=status hidden>녹화 중</div>
+<div class=copyright>© 2022-2026. 마블 룰렛™ by <a href=https://lazygyu.net target=_blank>lazygyu</a>
+</div>
+<div class=custom-credit>customed by GIWOONG</div>
+
+
